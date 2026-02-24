@@ -17,6 +17,7 @@ import {
   getTTL,
   getStaleTTL,
   matchesScope,
+  matchesClearCacheOnRequest,
   validateConfig,
   isOlderThanMaxAge,
   cleanupOldCacheEntries
@@ -464,6 +465,100 @@ describe("matchesScope", () => {
   });
 });
 
+describe("matchesClearCacheOnRequest", () => {
+  test("returns true when pathname and method match", () => {
+    const result = matchesClearCacheOnRequest(
+      "https://example.com/api/logout",
+      "POST",
+      [{ url: "/api/logout", method: "POST" }]
+    );
+    assert.strictEqual(result, true);
+  });
+
+  test("returns true when pathname matches with query params on request", () => {
+    const result = matchesClearCacheOnRequest(
+      "https://example.com/api/logout?redirect=/home",
+      "POST",
+      [{ url: "/api/logout", method: "POST" }]
+    );
+    assert.strictEqual(result, true);
+  });
+
+  test("returns true when descriptor uses full URL", () => {
+    const result = matchesClearCacheOnRequest(
+      "https://example.com/api/logout",
+      "POST",
+      [{ url: "https://example.com/api/logout", method: "POST" }]
+    );
+    assert.strictEqual(result, true);
+  });
+
+  test("returns true when any descriptor matches", () => {
+    const result = matchesClearCacheOnRequest(
+      "https://example.com/api/session",
+      "DELETE",
+      [
+        { url: "/api/logout", method: "POST" },
+        { url: "/api/session", method: "DELETE" }
+      ]
+    );
+    assert.strictEqual(result, true);
+  });
+
+  test("returns true when method matches case-insensitively", () => {
+    const result = matchesClearCacheOnRequest(
+      "https://example.com/api/logout",
+      "POST",
+      [{ url: "/api/logout", method: "post" }]
+    );
+    assert.strictEqual(result, true);
+  });
+
+  test("returns false when method differs", () => {
+    const result = matchesClearCacheOnRequest(
+      "https://example.com/api/logout",
+      "GET",
+      [{ url: "/api/logout", method: "POST" }]
+    );
+    assert.strictEqual(result, false);
+  });
+
+  test("returns false when pathname differs", () => {
+    const result = matchesClearCacheOnRequest(
+      "https://example.com/api/login",
+      "POST",
+      [{ url: "/api/logout", method: "POST" }]
+    );
+    assert.strictEqual(result, false);
+  });
+
+  test("returns false when descriptors is empty", () => {
+    const result = matchesClearCacheOnRequest(
+      "https://example.com/api/logout",
+      "POST",
+      []
+    );
+    assert.strictEqual(result, false);
+  });
+
+  test("returns false when descriptors is undefined", () => {
+    const result = matchesClearCacheOnRequest(
+      "https://example.com/api/logout",
+      "POST",
+      // @ts-expect-error - intentionally testing invalid input
+      undefined
+    );
+    assert.strictEqual(result, false);
+  });
+
+  test("returns false when request URL is invalid", () => {
+    const result = matchesClearCacheOnRequest("not-a-valid-url", "POST", [
+      { url: "/api/logout", method: "POST" }
+    ]);
+    assert.strictEqual(result, false);
+  });
+});
+
 describe("validateConfig", () => {
   test("throws error when config is not an object", () => {
     assert.throws(
@@ -566,6 +661,74 @@ describe("validateConfig", () => {
     );
     assert.doesNotThrow(() =>
       validateConfig({ cacheName: "test", maxCacheAgeSeconds: 1 })
+    );
+  });
+
+  test("throws error when clearCacheRequests is not an array", () => {
+    assert.throws(
+      () =>
+        validateConfig({
+          cacheName: "test",
+          // @ts-expect-error - intentionally testing invalid input
+          clearCacheRequests: "not-an-array"
+        }),
+      /config.clearCacheRequests must be an array/
+    );
+  });
+
+  test("throws error when clearCacheRequests entry lacks url", () => {
+    assert.throws(
+      () =>
+        validateConfig({
+          cacheName: "test",
+          // @ts-expect-error - intentionally testing invalid input
+          clearCacheRequests: [{ method: "POST" }]
+        }),
+      /config.clearCacheRequests\[0\].url is required/
+    );
+  });
+
+  test("throws error when clearCacheRequests entry lacks method", () => {
+    assert.throws(
+      () =>
+        validateConfig({
+          cacheName: "test",
+          // @ts-expect-error - intentionally testing invalid input
+          clearCacheRequests: [{ url: "/api/logout" }]
+        }),
+      /config.clearCacheRequests\[0\].method is required/
+    );
+  });
+
+  test("throws error when clearCacheRequests entry has invalid method", () => {
+    assert.throws(
+      () =>
+        validateConfig({
+          cacheName: "test",
+          clearCacheRequests: [{ url: "/api/logout", method: "LOGOUT" }]
+        }),
+      /config.clearCacheRequests\[0\].method must be a valid HTTP method/
+    );
+  });
+
+  test("does not throw when clearCacheRequests is valid", () => {
+    assert.doesNotThrow(() =>
+      validateConfig({
+        cacheName: "test",
+        clearCacheRequests: [
+          { url: "/api/logout", method: "POST" },
+          { url: "/api/session", method: "DELETE" }
+        ]
+      })
+    );
+  });
+
+  test("accepts lowercase method in clearCacheRequests", () => {
+    assert.doesNotThrow(() =>
+      validateConfig({
+        cacheName: "test",
+        clearCacheRequests: [{ url: "/api/logout", method: "post" }]
+      })
     );
   });
 });

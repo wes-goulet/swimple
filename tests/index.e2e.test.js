@@ -1243,6 +1243,238 @@ describe("createHandleRequest", () => {
       }
     });
 
+    test("clearCacheRequests clears cache when POST matches", async () => {
+      const cacheName = "test-clear-on-request-post";
+      const url1 = "https://example.com/api/users";
+      const logoutUrl = "https://example.com/api/logout";
+
+      const { fetch: customFetch } = createMockFetch(
+        new Map([
+          [url1, new Response("Users", { status: 200 })],
+          [logoutUrl, new Response("OK", { status: 200 })]
+        ])
+      );
+      const handleRequest = createHandleRequest({
+        cacheName,
+        scope: ["/api/"],
+        defaultStrategy: "cache-first",
+        defaultTTLSeconds: 300,
+        clearCacheRequests: [{ url: "/api/logout", method: "POST" }],
+        customFetch
+      });
+
+      // Populate cache
+      const firstEvent1 = createFetchEvent(new Request(url1));
+      await handleRequest(firstEvent1);
+
+      const cache = await caches.open(cacheName);
+      const keys1 = await cache.keys();
+      assert.strictEqual(keys1.length, 1);
+
+      // POST to logout - should clear cache
+      const logoutRequest = new Request(logoutUrl, { method: "POST" });
+      const logoutEvent = createFetchEvent(logoutRequest);
+      const result = await handleRequest(logoutEvent);
+      assert(result, "Should return a response");
+      assert.strictEqual(await result.text(), "OK");
+
+      const cacheAfterClear = await caches.open(cacheName);
+      const keys2 = await cacheAfterClear.keys();
+      assert.strictEqual(keys2.length, 0);
+    });
+
+    test("clearCacheRequests clears cache when GET matches", async () => {
+      const cacheName = "test-clear-on-request-get";
+      const url1 = "https://example.com/api/users";
+      const logoutUrl = "https://example.com/api/logout";
+
+      const { fetch: customFetch } = createMockFetch(
+        new Map([
+          [url1, new Response("Users", { status: 200 })],
+          [logoutUrl, new Response("OK", { status: 200 })]
+        ])
+      );
+      const handleRequest = createHandleRequest({
+        cacheName,
+        scope: ["/api/"],
+        defaultStrategy: "cache-first",
+        defaultTTLSeconds: 300,
+        clearCacheRequests: [{ url: "/api/logout", method: "GET" }],
+        customFetch
+      });
+
+      // Populate cache
+      await handleRequest(createFetchEvent(new Request(url1)));
+
+      // GET to logout - should clear cache
+      const logoutRequest = new Request(logoutUrl, { method: "GET" });
+      await handleRequest(createFetchEvent(logoutRequest));
+
+      const cacheAfterClear = await caches.open(cacheName);
+      const keys = await cacheAfterClear.keys();
+      assert.strictEqual(keys.length, 0);
+    });
+
+    test("clearCacheRequests clears cache when DELETE matches", async () => {
+      const cacheName = "test-clear-on-request-delete";
+      const url1 = "https://example.com/api/users";
+      const sessionUrl = "https://example.com/api/session";
+
+      const { fetch: customFetch } = createMockFetch(
+        new Map([
+          [url1, new Response("Users", { status: 200 })],
+          [sessionUrl, new Response("OK", { status: 200 })]
+        ])
+      );
+      const handleRequest = createHandleRequest({
+        cacheName,
+        scope: ["/api/"],
+        defaultStrategy: "cache-first",
+        defaultTTLSeconds: 300,
+        clearCacheRequests: [{ url: "/api/session", method: "DELETE" }],
+        customFetch
+      });
+
+      // Populate cache
+      await handleRequest(createFetchEvent(new Request(url1)));
+
+      // DELETE session - should clear cache
+      const sessionRequest = new Request(sessionUrl, { method: "DELETE" });
+      await handleRequest(createFetchEvent(sessionRequest));
+
+      const cacheAfterClear = await caches.open(cacheName);
+      const keys = await cacheAfterClear.keys();
+      assert.strictEqual(keys.length, 0);
+    });
+
+    test("clearCacheRequests pathname match ignores query params", async () => {
+      const cacheName = "test-clear-on-request-query";
+      const url1 = "https://example.com/api/users";
+      const logoutUrl = "https://example.com/api/logout?redirect=/home";
+
+      const { fetch: customFetch } = createMockFetch(
+        new Map([
+          [url1, new Response("Users", { status: 200 })],
+          [logoutUrl, new Response("OK", { status: 200 })]
+        ])
+      );
+      const handleRequest = createHandleRequest({
+        cacheName,
+        scope: ["/api/"],
+        defaultStrategy: "cache-first",
+        defaultTTLSeconds: 300,
+        clearCacheRequests: [{ url: "/api/logout", method: "POST" }],
+        customFetch
+      });
+
+      // Populate cache
+      await handleRequest(createFetchEvent(new Request(url1)));
+
+      // POST to logout with query params - should match and clear cache
+      const logoutRequest = new Request(logoutUrl, { method: "POST" });
+      await handleRequest(createFetchEvent(logoutRequest));
+
+      const cacheAfterClear = await caches.open(cacheName);
+      const keys = await cacheAfterClear.keys();
+      assert.strictEqual(keys.length, 0);
+    });
+
+    test("clearCacheRequests does not match when method differs", async () => {
+      const cacheName = "test-clear-on-request-method-mismatch";
+      const url1 = "https://example.com/api/users";
+      const logoutUrl = "https://example.com/api/logout";
+
+      const { fetch: customFetch } = createMockFetch(
+        new Map([
+          [url1, new Response("Users", { status: 200 })],
+          [logoutUrl, new Response("OK", { status: 200 })]
+        ])
+      );
+      const handleRequest = createHandleRequest({
+        cacheName,
+        scope: ["/api/"],
+        defaultStrategy: "cache-first",
+        defaultTTLSeconds: 300,
+        clearCacheRequests: [{ url: "/api/logout", method: "POST" }],
+        customFetch
+      });
+
+      // Populate cache
+      await handleRequest(createFetchEvent(new Request(url1)));
+
+      // GET to logout (config expects POST) - should NOT clear cache
+      const logoutRequest = new Request(logoutUrl, { method: "GET" });
+      await handleRequest(createFetchEvent(logoutRequest));
+
+      const cacheAfter = await caches.open(cacheName);
+      const keys = await cacheAfter.keys();
+      assert.ok(keys.length >= 1, "Cache should not be cleared when method differs");
+    });
+
+    test("clearCacheRequests does not match when path differs", async () => {
+      const cacheName = "test-clear-on-request-path-mismatch";
+      const url1 = "https://example.com/api/users";
+      const loginUrl = "https://example.com/api/login";
+
+      const { fetch: customFetch } = createMockFetch(
+        new Map([
+          [url1, new Response("Users", { status: 200 })],
+          [loginUrl, new Response("OK", { status: 200 })]
+        ])
+      );
+      const handleRequest = createHandleRequest({
+        cacheName,
+        scope: ["/api/"],
+        defaultStrategy: "cache-first",
+        defaultTTLSeconds: 300,
+        clearCacheRequests: [{ url: "/api/logout", method: "POST" }],
+        customFetch
+      });
+
+      // Populate cache
+      await handleRequest(createFetchEvent(new Request(url1)));
+
+      // POST to login (not logout) - should NOT clear cache
+      const loginRequest = new Request(loginUrl, { method: "POST" });
+      await handleRequest(createFetchEvent(loginRequest));
+
+      const cacheAfter = await caches.open(cacheName);
+      const keys = await cacheAfter.keys();
+      assert.strictEqual(keys.length, 1, "Cache should not be cleared when path differs");
+    });
+
+    test("clearCacheRequests empty array does nothing", async () => {
+      const cacheName = "test-clear-on-request-empty";
+      const url1 = "https://example.com/api/users";
+      const logoutUrl = "https://example.com/api/logout";
+
+      const { fetch: customFetch } = createMockFetch(
+        new Map([
+          [url1, new Response("Users", { status: 200 })],
+          [logoutUrl, new Response("OK", { status: 200 })]
+        ])
+      );
+      const handleRequest = createHandleRequest({
+        cacheName,
+        scope: ["/api/"],
+        defaultStrategy: "cache-first",
+        defaultTTLSeconds: 300,
+        clearCacheRequests: [],
+        customFetch
+      });
+
+      // Populate cache
+      await handleRequest(createFetchEvent(new Request(url1)));
+
+      // POST to logout with empty clearCacheRequests - should NOT clear cache
+      const logoutRequest = new Request(logoutUrl, { method: "POST" });
+      await handleRequest(createFetchEvent(logoutRequest));
+
+      const cacheAfter = await caches.open(cacheName);
+      const keys = await cacheAfter.keys();
+      assert.strictEqual(keys.length, 1, "Cache should not be cleared when clearCacheRequests is empty");
+    });
+
     test("X-SW-Cache-Invalidate invalidates specific paths", async () => {
       const cacheName = "test-header-invalidate";
       const url1 = "https://example.com/api/users";

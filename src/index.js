@@ -18,6 +18,7 @@ import {
   getTTL,
   getStaleTTL,
   matchesScope,
+  matchesClearCacheOnRequest,
   invalidateCache,
   clearCache,
   validateConfig,
@@ -55,6 +56,7 @@ export function createHandleRequest(config) {
   const defaultStaleTTLSeconds = config.defaultStaleTTLSeconds ?? 3600;
   const maxCacheAgeSeconds = config.maxCacheAgeSeconds ?? 7200;
   const inferInvalidation = config.inferInvalidation ?? true;
+  const clearCacheRequests = config.clearCacheRequests ?? [];
   const customFetch = config.customFetch || fetch;
   const loggingLevel = config.loggingLevel ?? "none";
 
@@ -78,9 +80,18 @@ export function createHandleRequest(config) {
     const method = request.method;
     const headers = request.headers;
 
-    // Handle cache clearing - header presence (any value) triggers cache clear
-    if (getHeader(headers, CACHE_CLEAR_HEADER) !== null) {
-      logVerbose(`${CACHE_CLEAR_HEADER} header set: ${url}`);
+    // Handle cache clearing - header presence or clearCacheRequests match triggers cache clear
+    const shouldClearCache =
+      getHeader(headers, CACHE_CLEAR_HEADER) !== null ||
+      (clearCacheRequests.length > 0 &&
+        matchesClearCacheOnRequest(url, method, clearCacheRequests));
+
+    if (shouldClearCache) {
+      if (getHeader(headers, CACHE_CLEAR_HEADER) !== null) {
+        logVerbose(`${CACHE_CLEAR_HEADER} header set: ${url}`);
+      } else {
+        logVerbose(`clearCacheRequests match: ${method} ${url}`);
+      }
       return (async () => {
         await clearCache(cacheName);
         return customFetch(request);

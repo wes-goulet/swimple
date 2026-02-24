@@ -17,7 +17,7 @@ A simple service worker library for request caching.
 
 ```javascript
 // sw.js
-import { createHandleRequest } from "https://cdn.jsdelivr.net/npm/swimple@1.0.6/src/index.js";
+import { createHandleRequest } from "https://cdn.jsdelivr.net/npm/swimple@1.1.0/src/index.js";
 ```
 
 ### NPM Install
@@ -50,7 +50,7 @@ try {
 
 ```javascript
 // sw.js
-import { createHandleRequest } from "https://cdn.jsdelivr.net/npm/swimple@1.0.6/src/index.js";
+import { createHandleRequest } from "https://cdn.jsdelivr.net/npm/swimple@1.1.0/src/index.js";
 
 // create the request handler
 const handleRequest = createHandleRequest({
@@ -198,7 +198,11 @@ This is useful for debugging cache behavior and understanding when requests are 
 
 ## Clearing the cache on logout
 
-It can be useful to clear the cache on logout or other events. You can do this by setting the `X-SW-Cache-Clear` header on a request (any value will work - the header's presence triggers cache clearing).
+It can be useful to clear the cache on logout or other events. You have two options:
+
+### Option 1: Header on each request
+
+Set the `X-SW-Cache-Clear` header on a request (any value will work—the header's presence triggers cache clearing).
 
 ```javascript
 fetch("/api/logout", {
@@ -209,7 +213,24 @@ fetch("/api/logout", {
 });
 ```
 
-This will clear the entire cache for the cache name specified in the request handler configuration.
+### Option 2: Configure in service worker (recommended for logout)
+
+Use `clearCacheRequests` to configure logout endpoints in one place. No need to modify each call site—just add the endpoint to your service worker config.
+
+```javascript
+// sw.js
+const handleRequest = createHandleRequest({
+  cacheName: "api-cache-v1",
+  scope: ["/api/"],
+  clearCacheRequests: [
+    { url: "/api/logout", method: "POST" },
+    { url: "/api/logout", method: "GET" },  // if your API uses GET for logout
+    { url: "/api/session", method: "DELETE" }
+  ]
+});
+```
+
+Both options clear the entire cache for the cache name specified in the request handler configuration. Matching is by pathname (query params are ignored) and HTTP method.
 
 ## Automatic Cache Cleanup
 
@@ -228,7 +249,7 @@ You can also manually trigger cleanup in your service worker's `activate` handle
 
 ```javascript
 // sw.js
-import { cleanupOldCacheEntries } from "https://cdn.jsdelivr.net/npm/swimple@1.0.6/src/index.js";
+import { cleanupOldCacheEntries } from "https://cdn.jsdelivr.net/npm/swimple@1.1.0/src/index.js";
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
@@ -266,6 +287,7 @@ Creates a request handler function for your service worker fetch handler.
 | `inferInvalidation`      | `boolean`  | No       | `true`          | Automatically invalidate cache on POST/PATCH/PUT/DELETE requests.                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `customFetch`            | `function` | No       | `fetch`         | Custom fetch function to use for network requests. Receives a `Request` object and must return a `Promise<Response>`. Useful for handling authentication errors (401/403) or adding custom headers to all requests.                                                                                                                                                                                                                                                           |
 | `maxCacheAgeSeconds`     | `number`   | No       | `7200`          | Maximum age (in seconds) before cache entries are automatically cleaned up. Entries older than this age are deleted. Defaults to 7200 seconds (2 hours, which is 2x the default stale TTL). Cache entries are cleaned up reactively (when accessed) and periodically (every 100 fetches).                                                                                                                                                                                     |
+| `clearCacheRequests`    | `Array<{url: string, method: string}>` | No       | `[]`            | List of URLs and methods that trigger cache clearing when matched. Matches by pathname (ignores query params) and method. Useful for logout endpoints—configure once in the service worker instead of adding headers at each call site. Example: `[{ url: "/api/logout", method: "POST" }]`.                                                                                                                       |
 | `loggingLevel`           | `string`   | No       | `"none"`        | Logging level: `"none"` (no logging), `"minimal"` (cache hits and invalidation only), or `"verbose"` (all logging including misses, header usage, and cleanup). When enabled, logs are written to the console with the `[swimple]` prefix. Useful for debugging cache behavior.                                                                                                                                                                                               |
 
 #### Returns
@@ -453,7 +475,7 @@ import {
   CACHE_STALE_TTL_HEADER,
   CACHE_INVALIDATE_HEADER,
   CACHE_CLEAR_HEADER
-} from "https://cdn.jsdelivr.net/npm/swimple@1.0.6/src/headers.js";
+} from "https://cdn.jsdelivr.net/npm/swimple@1.1.0/src/headers.js";
 
 // Use in your fetch calls
 const headers = new Headers();
@@ -765,7 +787,7 @@ With this setup:
 ### Example 6: Logout with Cache Clear
 
 ```javascript
-// Client code
+// Client code - Option A: header on each request
 async function logout() {
   await fetch("/api/logout", {
     method: "POST",
@@ -776,6 +798,17 @@ async function logout() {
 
   window.location.href = "/login";
 }
+```
+
+Alternatively, configure `clearCacheRequests` in your service worker so you don't need the header at each call site:
+
+```javascript
+// sw.js - Option B: configure once
+const handleRequest = createHandleRequest({
+  cacheName: "api-cache-v1",
+  scope: ["/api/"],
+  clearCacheRequests: [{ url: "/api/logout", method: "POST" }]
+});
 ```
 
 ### Example 7: Custom Request Handler Chain

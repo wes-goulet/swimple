@@ -18,6 +18,19 @@ import {
 /** @type {LoggingLevel} */
 let loggingLevel = "none";
 
+/** Valid HTTP methods for request descriptors */
+const VALID_HTTP_METHODS = [
+  "GET",
+  "HEAD",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "CONNECT",
+  "OPTIONS",
+  "TRACE"
+];
+
 /**
  * Set the logging level
  * @param {LoggingLevel} level - Logging level: "none", "minimal", or "verbose"
@@ -355,6 +368,49 @@ export function logVerbose(message) {
 }
 
 /**
+ * Check if an incoming request matches any of the given request descriptors.
+ * Matches by pathname (ignores query) and method.
+ * @param {string} requestUrl - Full request URL
+ * @param {Request["method"]} requestMethod - Request method
+ * @param {RequestDescriptor[]} descriptors
+ * @returns {boolean}
+ */
+export function matchesClearCacheOnRequest(
+  requestUrl,
+  requestMethod,
+  descriptors
+) {
+  if (!descriptors || descriptors.length === 0) {
+    return false;
+  }
+  let requestPathname;
+  let requestOrigin;
+  try {
+    const requestUrlObj = new URL(requestUrl);
+    requestPathname = requestUrlObj.pathname;
+    requestOrigin = requestUrlObj.origin;
+  } catch {
+    return false;
+  }
+  for (const descriptor of descriptors) {
+    let descriptorPathname;
+    try {
+      const descriptorUrl = new URL(descriptor.url, requestOrigin);
+      descriptorPathname = descriptorUrl.pathname;
+    } catch {
+      continue;
+    }
+    if (
+      requestPathname === descriptorPathname &&
+      requestMethod.toUpperCase() === descriptor.method.toUpperCase()
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Validate configuration object
  * @param {HandleRequestConfig} config - Configuration object to validate
  * @throws {Error} If config is invalid
@@ -395,5 +451,33 @@ export function validateConfig(config) {
     throw new Error(
       'config.loggingLevel must be one of: "none", "minimal", "verbose"'
     );
+  }
+  if (cfg.clearCacheRequests !== undefined) {
+    if (!Array.isArray(cfg.clearCacheRequests)) {
+      throw new Error("config.clearCacheRequests must be an array");
+    }
+    for (let i = 0; i < cfg.clearCacheRequests.length; i++) {
+      const entry = cfg.clearCacheRequests[i];
+      if (!entry || typeof entry !== "object") {
+        throw new Error(
+          `config.clearCacheRequests[${i}] must be an object with url and method`
+        );
+      }
+      if (!entry.url || typeof entry.url !== "string") {
+        throw new Error(
+          `config.clearCacheRequests[${i}].url is required and must be a string`
+        );
+      }
+      if (!entry.method || typeof entry.method !== "string") {
+        throw new Error(
+          `config.clearCacheRequests[${i}].method is required and must be a string`
+        );
+      }
+      if (!VALID_HTTP_METHODS.includes(entry.method.toUpperCase())) {
+        throw new Error(
+          `config.clearCacheRequests[${i}].method must be a valid HTTP method (e.g. GET, POST, DELETE)`
+        );
+      }
+    }
   }
 }
