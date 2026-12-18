@@ -53,7 +53,7 @@ function bumpVersion(version, type) {
 function askBumpType(currentVersion) {
   const rl = readline.createInterface({
     input: process.stdin,
-    output: process.stdout,
+    output: process.stdout
   });
 
   const majorVersion = bumpVersion(currentVersion, "major");
@@ -69,7 +69,9 @@ function askBumpType(currentVersion) {
         // Default to patch if empty
         const type = trimmed || "patch";
         if (!["major", "minor", "patch"].includes(type)) {
-          console.error(`Invalid bump type: ${type}. Must be major, minor, or patch.`);
+          console.error(
+            `Invalid bump type: ${type}. Must be major, minor, or patch.`
+          );
           process.exit(1);
         }
         resolve(type);
@@ -104,7 +106,9 @@ async function main() {
 
   // Update package-lock.json
   const packageLockJsonPath = join(repoRoot, "package-lock.json");
-  const packageLockJson = JSON.parse(readFileSync(packageLockJsonPath, "utf-8"));
+  const packageLockJson = JSON.parse(
+    readFileSync(packageLockJsonPath, "utf-8")
+  );
   packageLockJson.version = newVersion;
   if (packageLockJson.packages && packageLockJson.packages[""]) {
     packageLockJson.packages[""].version = newVersion;
@@ -137,7 +141,9 @@ async function main() {
     } catch (error) {
       // Skip binary files or files we can't read
       if (error.code !== "EISDIR") {
-        console.warn(`Warning: Could not process ${filePath}: ${error.message}`);
+        console.warn(
+          `Warning: Could not process ${filePath}: ${error.message}`
+        );
       }
     }
   });
