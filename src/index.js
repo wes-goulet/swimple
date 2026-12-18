@@ -66,6 +66,45 @@ export function createHandleRequest(config) {
   // Track fetch counter for periodic cleanup
   let fetchCounter = 0;
 
+  // Incremented on every cache clear so in-flight GETs can detect a session change
+  let cacheGeneration = 0;
+  // Number of shouldClearCache requests currently in flight
+  let activeCacheClears = 0;
+
+  /**
+   * Whether cache reads and writes for a GET still belong to the current session.
+   * @param {number} requestGeneration - cacheGeneration captured when the GET started
+   * @returns {boolean}
+   */
+  function isCacheGenerationCurrent(requestGeneration) {
+    return activeCacheClears === 0 && cacheGeneration === requestGeneration;
+  }
+
+  /**
+   * Cache a successful network response when no clear started or finished during the GET.
+   * Re-opens the cache so the write targets cacheName after a concurrent clear.
+   * @param {Request} request
+   * @param {Response} networkResponse
+   * @param {number} requestGeneration - cacheGeneration captured when the GET started
+   * @returns {Promise<void>}
+   */
+  async function putCachedResponseIfCurrent(
+    request,
+    networkResponse,
+    requestGeneration
+  ) {
+    if (!networkResponse.ok || !isCacheGenerationCurrent(requestGeneration)) {
+      return;
+    }
+
+    const responseToCache = addTimestamp(networkResponse.clone());
+    const cache = await caches.open(cacheName);
+    if (!isCacheGenerationCurrent(requestGeneration)) {
+      return;
+    }
+    await cache.put(request, responseToCache);
+  }
+
   /**
    * Service worker fetch event handler that implements HTTP caching strategies.
    * Handles cache invalidation for mutations, implements cache-first/network-first/stale-while-revalidate
@@ -93,8 +132,19 @@ export function createHandleRequest(config) {
         logVerbose(`clearCacheRequests match: ${method} ${url}`);
       }
       return (async () => {
-        await clearCache(cacheName);
-        return customFetch(request);
+        activeCacheClears++;
+        cacheGeneration++;
+        try {
+          await clearCache(cacheName);
+          return await customFetch(request);
+        } finally {
+          cacheGeneration++;
+          try {
+            await clearCache(cacheName);
+          } finally {
+            activeCacheClears--;
+          }
+        }
       })();
     }
 
@@ -205,19 +255,28 @@ export function createHandleRequest(config) {
     // Handle cache-first strategy
     if (strategy === "cache-first") {
       return (async () => {
+        const requestGeneration = cacheGeneration;
         const cache = await caches.open(cacheName);
-        const cachedResponse = await cache.match(request);
+        /** @type {Response | undefined} */
+        let cachedResponse;
 
-        if (cachedResponse) {
-          if (isFresh(cachedResponse, ttl)) {
-            logInfo(`Cache hit: ${url}`);
-            return cachedResponse;
-          }
+        if (isCacheGenerationCurrent(requestGeneration)) {
+          cachedResponse = await cache.match(request);
 
-          // Reactive cleanup: delete if older than maxCacheAgeSeconds
-          if (isOlderThanMaxAge(cachedResponse, maxCacheAgeSeconds)) {
-            logVerbose(`Cache entry cleaned up (maxAge): ${url}`);
-            await cache.delete(request); // Fire-and-forget cleanup
+          if (cachedResponse) {
+            if (
+              isFresh(cachedResponse, ttl) &&
+              isCacheGenerationCurrent(requestGeneration)
+            ) {
+              logInfo(`Cache hit: ${url}`);
+              return cachedResponse;
+            }
+
+            // Reactive cleanup: delete if older than maxCacheAgeSeconds
+            if (isOlderThanMaxAge(cachedResponse, maxCacheAgeSeconds)) {
+              logVerbose(`Cache entry cleaned up (maxAge): ${url}`);
+              await cache.delete(request); // Fire-and-forget cleanup
+            }
           }
         }
 
@@ -232,18 +291,23 @@ export function createHandleRequest(config) {
           networkResponse = await customFetch(request);
         } catch (error) {
           // Network failed, return stale cache if available
-          if (cachedResponse && isStale(cachedResponse, ttl, staleTTL)) {
+          if (
+            cachedResponse &&
+            isStale(cachedResponse, ttl, staleTTL) &&
+            isCacheGenerationCurrent(requestGeneration)
+          ) {
             logInfo(`Cache hit (stale, offline): ${url}`);
             return cachedResponse;
           }
           throw error;
         }
 
-        // Cache the response if successful
-        if (networkResponse.ok) {
-          const responseToCache = addTimestamp(networkResponse.clone());
-          await cache.put(request, responseToCache);
-        }
+        // Cache the response if successful and no clear raced with this GET
+        await putCachedResponseIfCurrent(
+          request,
+          networkResponse,
+          requestGeneration
+        );
         return networkResponse;
       })();
     }
@@ -251,13 +315,17 @@ export function createHandleRequest(config) {
     // Handle network-first strategy
     if (strategy === "network-first") {
       return (async () => {
+        const requestGeneration = cacheGeneration;
         const cache = await caches.open(cacheName);
 
         let networkResponse;
         try {
           networkResponse = await customFetch(request);
         } catch (error) {
-          // Network failed, try cache
+          // Network failed, try cache unless a clear raced with this GET
+          if (!isCacheGenerationCurrent(requestGeneration)) {
+            throw error;
+          }
           const cachedResponse = await cache.match(request);
           if (cachedResponse) {
             // Reactive cleanup: delete if older than maxCacheAgeSeconds
@@ -267,8 +335,9 @@ export function createHandleRequest(config) {
               throw error;
             }
             if (
-              isFresh(cachedResponse, ttl) ||
-              isStale(cachedResponse, ttl, staleTTL)
+              (isFresh(cachedResponse, ttl) ||
+                isStale(cachedResponse, ttl, staleTTL)) &&
+              isCacheGenerationCurrent(requestGeneration)
             ) {
               logInfo(`Cache hit (offline): ${url}`);
               return cachedResponse;
@@ -278,11 +347,12 @@ export function createHandleRequest(config) {
           throw error;
         }
 
-        // Cache the response if successful
-        if (networkResponse.ok) {
-          const responseToCache = addTimestamp(networkResponse.clone());
-          await cache.put(request, responseToCache);
-        }
+        // Cache the response if successful and no clear raced with this GET
+        await putCachedResponseIfCurrent(
+          request,
+          networkResponse,
+          requestGeneration
+        );
         return networkResponse;
       })();
     }
@@ -290,8 +360,14 @@ export function createHandleRequest(config) {
     // Handle stale-while-revalidate strategy
     if (strategy === "stale-while-revalidate") {
       return (async () => {
+        const requestGeneration = cacheGeneration;
         const cache = await caches.open(cacheName);
-        const cachedResponse = await cache.match(request);
+        /** @type {Response | undefined} */
+        let cachedResponse;
+
+        if (isCacheGenerationCurrent(requestGeneration)) {
+          cachedResponse = await cache.match(request);
+        }
 
         if (cachedResponse) {
           // Reactive cleanup: delete if older than maxCacheAgeSeconds
@@ -303,7 +379,10 @@ export function createHandleRequest(config) {
             const fresh = isFresh(cachedResponse, ttl);
             const stale = isStale(cachedResponse, ttl, staleTTL);
 
-            if (fresh || stale) {
+            if (
+              (fresh || stale) &&
+              isCacheGenerationCurrent(requestGeneration)
+            ) {
               if (fresh) {
                 logInfo(`Cache hit: ${url}`);
               } else {
@@ -314,12 +393,11 @@ export function createHandleRequest(config) {
               if (stale) {
                 customFetch(request)
                   .then((networkResponse) => {
-                    if (networkResponse.ok) {
-                      const responseToCache = addTimestamp(
-                        networkResponse.clone()
-                      );
-                      cache.put(request, responseToCache);
-                    }
+                    return putCachedResponseIfCurrent(
+                      request,
+                      networkResponse,
+                      requestGeneration
+                    );
                   })
                   .catch(() => {
                     // Ignore background update errors
@@ -340,11 +418,12 @@ export function createHandleRequest(config) {
         }
         const networkResponse = await customFetch(request);
 
-        // Cache the response if successful
-        if (networkResponse.ok) {
-          const responseToCache = addTimestamp(networkResponse.clone());
-          await cache.put(request, responseToCache);
-        }
+        // Cache the response if successful and no clear raced with this GET
+        await putCachedResponseIfCurrent(
+          request,
+          networkResponse,
+          requestGeneration
+        );
         return networkResponse;
       })();
     }
