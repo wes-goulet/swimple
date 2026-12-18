@@ -39,7 +39,7 @@
     "url": "https://github.com/wes-goulet/swimple.git"
   },
   "devDependencies": {
-    "@playwright/test": "^1.57.0",
+    "@playwright/test": "^1.66.1",
     "prettier": "^3.7.4",
     "typescript": "^5.9.3"
   },

@@ -11,8 +11,11 @@ permissions:
 jobs:
   test:
     name: Test and format
-    # Playwright 1.57 does not support the current ubuntu-latest image (Ubuntu 26.04)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
+    container:
+      # Keep this image version in sync with the installed Playwright version.
+      image: mcr.microsoft.com/playwright:v1.66.1-resolute
+      options: --user 1001
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -28,9 +31,6 @@ jobs:
 
       - name: Check Prettier formatting
         run: npm run format:check
-
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
 
       - name: Run tests
         run: npm test
