@@ -26,32 +26,38 @@ Response.prototype.clone = function () {
 
   // Override mutation methods to throw errors (simulating immutability)
   // But allow all read operations to work normally
-  Object.defineProperty(immutableHeaders, 'set', {
+  Object.defineProperty(immutableHeaders, "set", {
     value: function () {
-      throw new TypeError("Failed to execute 'set' on 'Headers': Headers are immutable");
+      throw new TypeError(
+        "Failed to execute 'set' on 'Headers': Headers are immutable"
+      );
     },
     writable: false,
     configurable: false
   });
 
-  Object.defineProperty(immutableHeaders, 'append', {
+  Object.defineProperty(immutableHeaders, "append", {
     value: function () {
-      throw new TypeError("Failed to execute 'append' on 'Headers': Headers are immutable");
+      throw new TypeError(
+        "Failed to execute 'append' on 'Headers': Headers are immutable"
+      );
     },
     writable: false,
     configurable: false
   });
 
-  Object.defineProperty(immutableHeaders, 'delete', {
+  Object.defineProperty(immutableHeaders, "delete", {
     value: function () {
-      throw new TypeError("Failed to execute 'delete' on 'Headers': Headers are immutable");
+      throw new TypeError(
+        "Failed to execute 'delete' on 'Headers': Headers are immutable"
+      );
     },
     writable: false,
     configurable: false
   });
 
   // Replace the headers property on the cloned response
-  Object.defineProperty(cloned, 'headers', {
+  Object.defineProperty(cloned, "headers", {
     value: immutableHeaders,
     writable: false,
     configurable: false
