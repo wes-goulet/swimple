@@ -1408,7 +1408,10 @@ describe("createHandleRequest", () => {
 
       const cacheAfter = await caches.open(cacheName);
       const keys = await cacheAfter.keys();
-      assert.ok(keys.length >= 1, "Cache should not be cleared when method differs");
+      assert.ok(
+        keys.length >= 1,
+        "Cache should not be cleared when method differs"
+      );
     });
 
     test("clearCacheRequests does not match when path differs", async () => {
@@ -1440,7 +1443,11 @@ describe("createHandleRequest", () => {
 
       const cacheAfter = await caches.open(cacheName);
       const keys = await cacheAfter.keys();
-      assert.strictEqual(keys.length, 1, "Cache should not be cleared when path differs");
+      assert.strictEqual(
+        keys.length,
+        1,
+        "Cache should not be cleared when path differs"
+      );
     });
 
     test("clearCacheRequests empty array does nothing", async () => {
@@ -1472,7 +1479,11 @@ describe("createHandleRequest", () => {
 
       const cacheAfter = await caches.open(cacheName);
       const keys = await cacheAfter.keys();
-      assert.strictEqual(keys.length, 1, "Cache should not be cleared when clearCacheRequests is empty");
+      assert.strictEqual(
+        keys.length,
+        1,
+        "Cache should not be cleared when clearCacheRequests is empty"
+      );
     });
 
     test("X-SW-Cache-Invalidate invalidates specific paths", async () => {
