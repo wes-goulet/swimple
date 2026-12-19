@@ -35,6 +35,30 @@ import {
 } from "./headers.js";
 
 /**
+ * Cache-clear session state shared by every handler that uses the same cacheName.
+ * @typedef {object} CacheClearState
+ * @property {number} cacheGeneration - Incremented on every cache clear so in-flight GETs can detect a session change
+ * @property {number} activeCacheClears - Number of shouldClearCache requests currently in flight for this cache
+ */
+
+/** @type {Map<string, CacheClearState>} */
+const cacheClearStateByName = new Map();
+
+/**
+ * Return the shared clear/generation state for a cache name, creating it on first use.
+ * @param {string} cacheName
+ * @returns {CacheClearState}
+ */
+function getCacheClearState(cacheName) {
+  let state = cacheClearStateByName.get(cacheName);
+  if (!state) {
+    state = { cacheGeneration: 0, activeCacheClears: 0 };
+    cacheClearStateByName.set(cacheName, state);
+  }
+  return state;
+}
+
+/**
  * Creates a request handler function for service worker fetch events.
  * The handler implements HTTP caching with configurable strategies (cache-first, network-first, stale-while-revalidate),
  * automatic cache invalidation for mutations, and periodic cache cleanup. Only handles same-origin GET requests
@@ -66,10 +90,9 @@ export function createHandleRequest(config) {
   // Track fetch counter for periodic cleanup
   let fetchCounter = 0;
 
-  // Incremented on every cache clear so in-flight GETs can detect a session change
-  let cacheGeneration = 0;
-  // Number of shouldClearCache requests currently in flight
-  let activeCacheClears = 0;
+  // Shared across handlers that use this cacheName so a clear on one handler
+  // invalidates in-flight GETs on another handler writing to the same cache.
+  const cacheClearState = getCacheClearState(cacheName);
 
   /**
    * Whether cache reads and writes for a GET still belong to the current session.
@@ -77,7 +100,10 @@ export function createHandleRequest(config) {
    * @returns {boolean}
    */
   function isCacheGenerationCurrent(requestGeneration) {
-    return activeCacheClears === 0 && cacheGeneration === requestGeneration;
+    return (
+      cacheClearState.activeCacheClears === 0 &&
+      cacheClearState.cacheGeneration === requestGeneration
+    );
   }
 
   /**
@@ -132,17 +158,17 @@ export function createHandleRequest(config) {
         logVerbose(`clearCacheRequests match: ${method} ${url}`);
       }
       return (async () => {
-        activeCacheClears++;
-        cacheGeneration++;
+        cacheClearState.activeCacheClears++;
+        cacheClearState.cacheGeneration++;
         try {
           await clearCache(cacheName);
           return await customFetch(request);
         } finally {
-          cacheGeneration++;
+          cacheClearState.cacheGeneration++;
           try {
             await clearCache(cacheName);
           } finally {
-            activeCacheClears--;
+            cacheClearState.activeCacheClears--;
           }
         }
       })();
@@ -255,7 +281,7 @@ export function createHandleRequest(config) {
     // Handle cache-first strategy
     if (strategy === "cache-first") {
       return (async () => {
-        const requestGeneration = cacheGeneration;
+        const requestGeneration = cacheClearState.cacheGeneration;
         const cache = await caches.open(cacheName);
         /** @type {Response | undefined} */
         let cachedResponse;
@@ -315,7 +341,7 @@ export function createHandleRequest(config) {
     // Handle network-first strategy
     if (strategy === "network-first") {
       return (async () => {
-        const requestGeneration = cacheGeneration;
+        const requestGeneration = cacheClearState.cacheGeneration;
         const cache = await caches.open(cacheName);
 
         let networkResponse;
@@ -360,7 +386,7 @@ export function createHandleRequest(config) {
     // Handle stale-while-revalidate strategy
     if (strategy === "stale-while-revalidate") {
       return (async () => {
-        const requestGeneration = cacheGeneration;
+        const requestGeneration = cacheClearState.cacheGeneration;
         const cache = await caches.open(cacheName);
         /** @type {Response | undefined} */
         let cachedResponse;

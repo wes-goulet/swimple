@@ -440,4 +440,194 @@ describe("cache clear race conditions", () => {
       "New session GET should be cached after logout completes"
     );
   });
+
+  test("shared cacheName: GET on one handler does not cache a stale response after another handler clears", async () => {
+    const cacheName = "test-race-shared-cache-name";
+    const whoamiUrl = "https://example.com/api/auth/whoami";
+    const logoutUrl = "https://example.com/api/auth/logout";
+    const whoamiGate = createGate();
+    const whoamiFetchStarted = createGate();
+
+    const customFetch = async (request) => {
+      if (request.url === whoamiUrl) {
+        whoamiFetchStarted.resolve();
+        await whoamiGate.promise;
+        return new Response("old-user", { status: 200 });
+      }
+      if (request.url === logoutUrl) {
+        return new Response("logged-out", { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const handleGetRequest = createHandleRequest({
+      cacheName,
+      scope: ["/api/"],
+      defaultStrategy: "network-first",
+      defaultTTLSeconds: 300,
+      inferInvalidation: false,
+      customFetch
+    });
+    const handleClearRequest = createHandleRequest({
+      cacheName,
+      scope: ["/api/"],
+      defaultStrategy: "network-first",
+      defaultTTLSeconds: 300,
+      inferInvalidation: false,
+      clearCacheRequests: [{ url: "/api/auth/logout", method: "POST" }],
+      customFetch
+    });
+
+    const getPromise = handleGetRequest(
+      createFetchEvent(new Request(whoamiUrl))
+    );
+    await whoamiFetchStarted.promise;
+
+    const logoutResult = await handleClearRequest(
+      createFetchEvent(new Request(logoutUrl, { method: "POST" }))
+    );
+    assert(logoutResult, "Logout should return a response");
+    assert.strictEqual(await logoutResult.text(), "logged-out");
+
+    whoamiGate.resolve();
+    const getResult = await getPromise;
+    assert(getResult, "In-flight GET should still return a response");
+    assert.strictEqual(await getResult.text(), "old-user");
+    await flushAsyncWork();
+
+    assert.strictEqual(
+      await readCachedText(cacheName, whoamiUrl),
+      null,
+      "Stale GET from another handler must not be written after a shared cache clear"
+    );
+  });
+
+  test("shared cacheName: GET started while another handler's clear is in flight does not remain cached", async () => {
+    const cacheName = "test-race-shared-cache-during-clear";
+    const whoamiUrl = "https://example.com/api/auth/whoami";
+    const logoutUrl = "https://example.com/api/auth/logout";
+    const logoutGate = createGate();
+    const whoamiGate = createGate();
+    const logoutFetchStarted = createGate();
+    const whoamiFetchStarted = createGate();
+
+    const customFetch = async (request) => {
+      if (request.url === logoutUrl) {
+        logoutFetchStarted.resolve();
+        await logoutGate.promise;
+        return new Response("logged-out", { status: 200 });
+      }
+      if (request.url === whoamiUrl) {
+        whoamiFetchStarted.resolve();
+        await whoamiGate.promise;
+        return new Response("old-user", { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const handleGetRequest = createHandleRequest({
+      cacheName,
+      scope: ["/api/"],
+      defaultStrategy: "cache-first",
+      defaultTTLSeconds: 300,
+      inferInvalidation: false,
+      customFetch
+    });
+    const handleClearRequest = createHandleRequest({
+      cacheName,
+      scope: ["/api/"],
+      defaultStrategy: "cache-first",
+      defaultTTLSeconds: 300,
+      inferInvalidation: false,
+      clearCacheRequests: [{ url: "/api/auth/logout", method: "POST" }],
+      customFetch
+    });
+
+    const logoutPromise = handleClearRequest(
+      createFetchEvent(new Request(logoutUrl, { method: "POST" }))
+    );
+    await logoutFetchStarted.promise;
+
+    const getPromise = handleGetRequest(
+      createFetchEvent(new Request(whoamiUrl))
+    );
+    await whoamiFetchStarted.promise;
+
+    logoutGate.resolve();
+    const logoutResult = await logoutPromise;
+    assert(logoutResult, "Logout should return a response");
+    assert.strictEqual(await logoutResult.text(), "logged-out");
+
+    whoamiGate.resolve();
+    const getResult = await getPromise;
+    assert(getResult, "In-flight GET should still return a response");
+    assert.strictEqual(await getResult.text(), "old-user");
+    await flushAsyncWork();
+
+    assert.strictEqual(
+      await readCachedText(cacheName, whoamiUrl),
+      null,
+      "GET started during another handler's clear must not remain cached"
+    );
+  });
+
+  test("different cache names: a clear on one handler does not block caching on another", async () => {
+    const apiCacheName = "test-race-independent-api-cache";
+    const fontsCacheName = "test-race-independent-fonts-cache";
+    const whoamiUrl = "https://example.com/api/auth/whoami";
+    const logoutUrl = "https://example.com/api/auth/logout";
+    const whoamiGate = createGate();
+    const whoamiFetchStarted = createGate();
+
+    const customFetch = async (request) => {
+      if (request.url === whoamiUrl) {
+        whoamiFetchStarted.resolve();
+        await whoamiGate.promise;
+        return new Response("old-user", { status: 200 });
+      }
+      if (request.url === logoutUrl) {
+        return new Response("logged-out", { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const handleApiRequest = createHandleRequest({
+      cacheName: apiCacheName,
+      scope: ["/api/"],
+      defaultStrategy: "network-first",
+      defaultTTLSeconds: 300,
+      inferInvalidation: false,
+      customFetch
+    });
+    const handleClearRequest = createHandleRequest({
+      cacheName: fontsCacheName,
+      scope: ["/api/"],
+      defaultStrategy: "network-first",
+      defaultTTLSeconds: 300,
+      inferInvalidation: false,
+      clearCacheRequests: [{ url: "/api/auth/logout", method: "POST" }],
+      customFetch
+    });
+
+    const getPromise = handleApiRequest(
+      createFetchEvent(new Request(whoamiUrl))
+    );
+    await whoamiFetchStarted.promise;
+
+    await handleClearRequest(
+      createFetchEvent(new Request(logoutUrl, { method: "POST" }))
+    );
+
+    whoamiGate.resolve();
+    const getResult = await getPromise;
+    assert(getResult, "In-flight GET should still return a response");
+    assert.strictEqual(await getResult.text(), "old-user");
+    await flushAsyncWork();
+
+    assert.strictEqual(
+      await readCachedText(apiCacheName, whoamiUrl),
+      "old-user",
+      "A clear on a different cacheName must not skip caching for this GET"
+    );
+  });
 });
