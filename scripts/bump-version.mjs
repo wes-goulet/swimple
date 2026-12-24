@@ -82,7 +82,10 @@ function parseArgs(argv) {
     printUsage();
     process.exit(1);
   }
-  return { mode: "bump", bumpType: /** @type {"major"|"minor"|"patch"} */ (type) };
+  return {
+    mode: "bump",
+    bumpType: /** @type {"major"|"minor"|"patch"} */ (type)
+  };
 }
 
 // Ask user for bump type
