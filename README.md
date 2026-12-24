@@ -927,6 +927,30 @@ MIT
 
 Contributions are welcome! Please open an issue or PR on GitHub.
 
+## Releasing
+
+Releases are automated in GitHub Actions after you cut a **GitHub Release** (or run the Release workflow by hand). The workflow runs `scripts/bump-version.mjs` to update `package.json`, `package-lock.json`, and pinned `swimple@…` strings in the docs and example, runs tests, commits those changes to `main`, then publishes to npm with provenance.
+
+### GitHub Release (recommended)
+
+1. In GitHub, open **Releases** → **Draft a new release**.
+2. Create a new tag on `main` named `vX.Y.Z` (for example `v1.2.0`). That tag name is the version that will be published.
+3. Publish the release.
+
+The [Release workflow](.github/workflows/release.yml) runs on `release: published`, syncs the repo to that version, moves the tag to the version-bump commit, and runs `npm publish`.
+
+### Actions → Release workflow
+
+Alternatively, run **Actions** → **Release** → **Run workflow** and choose `patch`, `minor`, or `major`. That bumps from the current version, commits to `main`, creates the tag and GitHub Release, and publishes to npm.
+
+### npm credentials
+
+Add an repository secret named `NPM_TOKEN` with an npm granular access token limited to publish for `swimple`. The workflow only runs on `release: published` and `workflow_dispatch`, not on pull requests from forks, so the token is not exposed to fork CI.
+
+You can use [npm trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC from GitHub Actions) instead of a long-lived token; configure trusted publishing on npm and adjust the Release workflow accordingly.
+
+Locally, you can still run `node scripts/bump-version.mjs` interactively or pass `patch` / `minor` / `major`, or `--set 1.2.0` for an explicit version.
+
 ## Links
 
 - [GitHub Repository](https://github.com/wes-goulet/swimple)
