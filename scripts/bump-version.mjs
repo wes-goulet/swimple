@@ -33,7 +33,10 @@ function getAllFiles(dir, fileList = []) {
   return fileList;
 }
 
-// Bump version based on type
+/**
+ * @param {string} version
+ * @param {"major" | "minor" | "patch"} type
+ */
 function bumpVersion(version, type) {
   const [major, minor, patch] = version.split(".").map(Number);
 
@@ -47,6 +50,39 @@ function bumpVersion(version, type) {
     default:
       throw new Error(`Invalid bump type: ${type}`);
   }
+}
+
+function parseSemver(version) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new Error(`Invalid semver version: ${version}`);
+  }
+  return version;
+}
+
+function printUsage() {
+  console.error(
+    "Usage: bump-version.mjs [patch|minor|major] | --set <x.y.z>\n" +
+      "  With no arguments, prompts interactively for bump type."
+  );
+}
+
+function parseArgs(argv) {
+  if (argv.length === 0) {
+    return { mode: "interactive" };
+  }
+  if (argv[0] === "--set" || argv[0] === "--to") {
+    if (argv.length !== 2) {
+      printUsage();
+      process.exit(1);
+    }
+    return { mode: "set", version: parseSemver(argv[1].replace(/^v/i, "")) };
+  }
+  const type = argv[0].trim().toLowerCase();
+  if (!["major", "minor", "patch"].includes(type)) {
+    printUsage();
+    process.exit(1);
+  }
+  return { mode: "bump", bumpType: /** @type {"major"|"minor"|"patch"} */ (type) };
 }
 
 // Ask user for bump type
@@ -80,22 +116,48 @@ function askBumpType(currentVersion) {
   });
 }
 
-// Main function
-async function main() {
-  // Read package.json
+/**
+ * @param {string} newVersion
+ * @returns {number} count of files with swimple@ pins updated
+ */
+function updatePinnedSwimpleVersions(newVersion) {
+  const files = getAllFiles(repoRoot);
+  const versionPattern = /swimple@\d+\.\d+\.\d+/g;
+  let filesUpdated = 0;
+
+  files.forEach((filePath) => {
+    try {
+      const content = readFileSync(filePath, "utf-8");
+      versionPattern.lastIndex = 0;
+      if (versionPattern.test(content)) {
+        versionPattern.lastIndex = 0;
+        const updatedContent = content.replace(
+          versionPattern,
+          `swimple@${newVersion}`
+        );
+        writeFileSync(filePath, updatedContent, "utf-8");
+        const relativePath = relative(repoRoot, filePath);
+        console.log(`✓ Updated ${relativePath}`);
+        filesUpdated++;
+      }
+    } catch (error) {
+      if (error.code !== "EISDIR") {
+        console.warn(
+          `Warning: Could not process ${filePath}: ${error.message}`
+        );
+      }
+    }
+  });
+
+  return filesUpdated;
+}
+
+/**
+ * @param {string} newVersion
+ */
+function writePackageVersions(newVersion) {
   const packageJsonPath = join(repoRoot, "package.json");
   const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf-8"));
-  const currentVersion = packageJson.version;
-
-  console.log(`Current version: ${currentVersion}`);
-
-  // Ask for bump type
-  const bumpType = await askBumpType(currentVersion);
-  const newVersion = bumpVersion(currentVersion, bumpType);
-
-  console.log(`New version: ${newVersion}`);
-
-  // Update package.json
   packageJson.version = newVersion;
   writeFileSync(
     packageJsonPath,
@@ -104,7 +166,6 @@ async function main() {
   );
   console.log(`✓ Updated package.json`);
 
-  // Update package-lock.json
   const packageLockJsonPath = join(repoRoot, "package-lock.json");
   const packageLockJson = JSON.parse(
     readFileSync(packageLockJsonPath, "utf-8")
@@ -119,37 +180,39 @@ async function main() {
     "utf-8"
   );
   console.log(`✓ Updated package-lock.json`);
+}
 
-  // Find and replace swimple@X.X.X in all files
-  const files = getAllFiles(repoRoot);
-  const versionPattern = /swimple@\d+\.\d+\.\d+/g;
-  let filesUpdated = 0;
+// Main function
+async function main() {
+  const packageJsonPath = join(repoRoot, "package.json");
+  const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf-8"));
+  const currentVersion = packageJson.version;
 
-  files.forEach((filePath) => {
-    try {
-      const content = readFileSync(filePath, "utf-8");
-      if (versionPattern.test(content)) {
-        const updatedContent = content.replace(
-          versionPattern,
-          `swimple@${newVersion}`
-        );
-        writeFileSync(filePath, updatedContent, "utf-8");
-        const relativePath = relative(repoRoot, filePath);
-        console.log(`✓ Updated ${relativePath}`);
-        filesUpdated++;
-      }
-    } catch (error) {
-      // Skip binary files or files we can't read
-      if (error.code !== "EISDIR") {
-        console.warn(
-          `Warning: Could not process ${filePath}: ${error.message}`
-        );
-      }
-    }
-  });
+  console.log(`Current version: ${currentVersion}`);
+
+  const args = parseArgs(process.argv.slice(2));
+  let newVersion;
+
+  if (args.mode === "interactive") {
+    const bumpType = await askBumpType(currentVersion);
+    newVersion = bumpVersion(currentVersion, bumpType);
+  } else if (args.mode === "bump") {
+    newVersion = bumpVersion(currentVersion, args.bumpType);
+  } else {
+    newVersion = args.version;
+  }
+
+  console.log(`New version: ${newVersion}`);
+
+  if (newVersion === currentVersion) {
+    console.log("Version unchanged; still updating pins if needed.");
+  }
+
+  writePackageVersions(newVersion);
+  const filesUpdated = updatePinnedSwimpleVersions(newVersion);
 
   console.log(`\n✓ Version bump complete!`);
-  console.log(`  Updated ${filesUpdated} file(s)`);
+  console.log(`  Updated ${filesUpdated} file(s) with swimple@ pins`);
   console.log(`  Version: ${currentVersion} → ${newVersion}`);
 }
 
