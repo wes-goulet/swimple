@@ -164,10 +164,12 @@ export function createHandleRequest(config) {
           await clearCache(cacheName);
           return await customFetch(request);
         } finally {
-          cacheClearState.cacheGeneration++;
           try {
             await clearCache(cacheName);
           } finally {
+            // Bump generation after the final delete so GETs that start while
+            // that deletion is in flight still see a stale generation later.
+            cacheClearState.cacheGeneration++;
             cacheClearState.activeCacheClears--;
           }
         }

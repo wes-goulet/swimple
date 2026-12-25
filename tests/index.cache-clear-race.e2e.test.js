@@ -630,4 +630,76 @@ describe("cache clear race conditions", () => {
       "A clear on a different cacheName must not skip caching for this GET"
     );
   });
+
+  test("GET started during the final cache deletion does not remain cached after logout completes", async () => {
+    const cacheName = "test-race-during-final-delete";
+    const whoamiUrl = "https://example.com/api/auth/whoami";
+    const logoutUrl = "https://example.com/api/auth/logout";
+    const whoamiGate = createGate();
+    const whoamiFetchStarted = createGate();
+    const secondDeleteStarted = createGate();
+    const secondDeleteGate = createGate();
+    let deleteCount = 0;
+    const originalDelete = caches.delete.bind(caches);
+
+    caches.delete = async (name) => {
+      if (name === cacheName) {
+        deleteCount++;
+        if (deleteCount === 2) {
+          secondDeleteStarted.resolve();
+          await secondDeleteGate.promise;
+        }
+      }
+      return originalDelete(name);
+    };
+
+    try {
+      const customFetch = async (request) => {
+        if (request.url === logoutUrl) {
+          return new Response("logged-out", { status: 200 });
+        }
+        if (request.url === whoamiUrl) {
+          whoamiFetchStarted.resolve();
+          await whoamiGate.promise;
+          return new Response("old-user", { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      };
+
+      const handleRequest = createHandler(
+        cacheName,
+        "network-first",
+        customFetch
+      );
+
+      const logoutPromise = handleRequest(
+        createFetchEvent(new Request(logoutUrl, { method: "POST" }))
+      );
+      await secondDeleteStarted.promise;
+
+      const getPromise = handleRequest(
+        createFetchEvent(new Request(whoamiUrl))
+      );
+      await whoamiFetchStarted.promise;
+
+      secondDeleteGate.resolve();
+      const logoutResult = await logoutPromise;
+      assert(logoutResult, "Logout should return a response");
+      assert.strictEqual(await logoutResult.text(), "logged-out");
+
+      whoamiGate.resolve();
+      const getResult = await getPromise;
+      assert(getResult, "In-flight GET should still return a response");
+      assert.strictEqual(await getResult.text(), "old-user");
+      await flushAsyncWork();
+
+      assert.strictEqual(
+        await readCachedText(cacheName, whoamiUrl),
+        null,
+        "GET started during the final cache deletion must not remain cached"
+      );
+    } finally {
+      caches.delete = originalDelete;
+    }
+  });
 });
