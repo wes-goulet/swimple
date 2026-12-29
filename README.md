@@ -943,13 +943,18 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 2. release-please opens or updates a Release PR that bumps `package.json` / `package-lock.json` and writes `CHANGELOG.md`. The Release workflow also runs `scripts/bump-version.mjs` on that PR so pinned `swimple@…` strings in the docs and example stay in sync.
 3. When you want to ship, merge the Release PR.
 
-Merging the Release PR creates the GitHub tag and Release, runs tests, and publishes to npm with provenance.
+Merging the Release PR creates the GitHub tag and Release, runs tests, and publishes to npm with [trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC). No npm token is stored in GitHub.
 
-### npm credentials
+### npm trusted publishing
 
-Add a repository secret named `NPM_TOKEN` with an npm granular access token limited to publish for `swimple`. Publish runs only after release-please creates a release on `main`, not on pull requests from forks, so the token is not exposed to fork CI.
+On [npmjs.com](https://www.npmjs.com/package/swimple), open the package **Settings → Trusted Publisher** and add a GitHub Actions publisher:
 
-You can use [npm trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC from GitHub Actions) instead of a long-lived token; configure trusted publishing on npm and adjust the Release workflow accordingly.
+- **Organization or user:** `wes-goulet`
+- **Repository:** `swimple`
+- **Workflow filename:** `release.yml`
+- **Allowed actions:** enable **Allow npm publish**. New trusted publishers default to `npm stage publish` only, and this workflow publishes directly.
+
+The first successful publish must happen within 2 days of creating the trusted publisher, or the configuration expires. Publish runs only after release-please creates a release on `main`, not on pull requests from forks.
 
 Also enable **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests** so release-please can open the Release PR.
 
