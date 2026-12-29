@@ -70,6 +70,68 @@ function createHandler(cacheName, strategy, customFetch, overrides = {}) {
   });
 }
 
+/**
+ * Hold `cache.match` open for one cache name so a clear can finish while a
+ * previous-session read is still pending. The match reads the entry before
+ * waiting, so a later `caches.delete` cannot hide that entry from the read.
+ * @param {string} cacheName
+ */
+function delayCacheMatch(cacheName) {
+  const matchStarted = createGate();
+  const matchGate = createGate();
+  let delayMatch = false;
+  const originalOpen = caches.open.bind(caches);
+
+  caches.open = async (name) => {
+    const cache = await originalOpen(name);
+    if (name !== cacheName || !cache) {
+      return cache;
+    }
+
+    return /** @type {Cache} */ (
+      /** @type {unknown} */ ({
+        match: async (/** @type {RequestInfo} */ request) => {
+          const result = await cache.match(request);
+          if (delayMatch) {
+            matchStarted.resolve();
+            await matchGate.promise;
+          }
+          return result;
+        },
+        put: (
+          /** @type {RequestInfo} */ request,
+          /** @type {Response} */ response
+        ) => cache.put(request, response),
+        delete: (
+          /** @type {RequestInfo} */ request,
+          /** @type {CacheQueryOptions} */ options
+        ) => cache.delete(request, options),
+        keys: () => cache.keys(),
+        matchAll: (
+          /** @type {RequestInfo} */ request,
+          /** @type {CacheQueryOptions} */ options
+        ) => cache.matchAll(request, options)
+      })
+    );
+  };
+
+  return {
+    matchStarted,
+    startDelaying() {
+      delayMatch = true;
+    },
+    stopDelaying() {
+      delayMatch = false;
+    },
+    releaseMatch() {
+      matchGate.resolve();
+    },
+    restore() {
+      caches.open = originalOpen;
+    }
+  };
+}
+
 describe("cache clear race conditions", () => {
   const strategies = ["cache-first", "network-first", "stale-while-revalidate"];
 
@@ -700,6 +762,229 @@ describe("cache clear race conditions", () => {
       );
     } finally {
       caches.delete = originalDelete;
+    }
+  });
+
+  for (const strategy of ["cache-first", "stale-while-revalidate"]) {
+    test(`${strategy}: cache read pending across logout does not return the previous session`, async () => {
+      const cacheName = `test-race-pending-read-${strategy}`;
+      const whoamiUrl = "https://example.com/api/auth/whoami";
+      const logoutUrl = "https://example.com/api/auth/logout";
+      let currentUser = "old-user";
+      const delayedMatch = delayCacheMatch(cacheName);
+
+      try {
+        const customFetch = async (request) => {
+          if (request.url === logoutUrl) {
+            currentUser = "new-user";
+            return new Response("logged-out", { status: 200 });
+          }
+          if (request.url === whoamiUrl) {
+            return new Response(currentUser, { status: 200 });
+          }
+          return new Response("Not found", { status: 404 });
+        };
+
+        const handleRequest = createHandler(cacheName, strategy, customFetch);
+
+        const seeded = await handleRequest(
+          createFetchEvent(new Request(whoamiUrl))
+        );
+        assert(seeded, "Seed GET should return a response");
+        assert.strictEqual(await seeded.text(), "old-user");
+
+        delayedMatch.startDelaying();
+        const getPromise = handleRequest(
+          createFetchEvent(new Request(whoamiUrl))
+        );
+        await delayedMatch.matchStarted.promise;
+
+        const logoutResult = await handleRequest(
+          createFetchEvent(new Request(logoutUrl, { method: "POST" }))
+        );
+        assert(logoutResult, "Logout should return a response");
+        assert.strictEqual(await logoutResult.text(), "logged-out");
+
+        delayedMatch.releaseMatch();
+        const getResult = await getPromise;
+        assert(
+          getResult,
+          "GET with a pending cache read should return a response"
+        );
+        assert.strictEqual(
+          await getResult.text(),
+          "new-user",
+          "A cache read that finishes after logout must not return the previous session"
+        );
+
+        delayedMatch.stopDelaying();
+        await flushAsyncWork();
+        assert.strictEqual(
+          await readCachedText(cacheName, whoamiUrl),
+          null,
+          "The previous-session cache read must not be written back after logout"
+        );
+
+        const nextGet = await handleRequest(
+          createFetchEvent(new Request(whoamiUrl))
+        );
+        assert(nextGet, "GET after logout should return a response");
+        assert.strictEqual(await nextGet.text(), "new-user");
+      } finally {
+        delayedMatch.releaseMatch();
+        delayedMatch.restore();
+      }
+    });
+  }
+
+  for (const strategy of [
+    "cache-first",
+    "network-first",
+    "stale-while-revalidate"
+  ]) {
+    test(`${strategy}: offline cache read pending across logout does not return the previous session`, async () => {
+      const cacheName = `test-race-pending-read-offline-${strategy}`;
+      const whoamiUrl = "https://example.com/api/auth/whoami";
+      const logoutUrl = "https://example.com/api/auth/logout";
+      let failNetwork = false;
+      const delayedMatch = delayCacheMatch(cacheName);
+
+      try {
+        const customFetch = async (request) => {
+          if (request.url === logoutUrl) {
+            return new Response("logged-out", { status: 200 });
+          }
+          if (request.url === whoamiUrl) {
+            if (failNetwork) {
+              throw new Error("offline");
+            }
+            return new Response("old-user", { status: 200 });
+          }
+          return new Response("Not found", { status: 404 });
+        };
+
+        const handleRequest = createHandler(cacheName, strategy, customFetch);
+
+        const seeded = await handleRequest(
+          createFetchEvent(new Request(whoamiUrl))
+        );
+        assert(seeded, "Seed GET should return a response");
+        assert.strictEqual(await seeded.text(), "old-user");
+
+        delayedMatch.startDelaying();
+        failNetwork = true;
+        const getPromise = handleRequest(
+          createFetchEvent(new Request(whoamiUrl))
+        );
+        await delayedMatch.matchStarted.promise;
+
+        await handleRequest(
+          createFetchEvent(new Request(logoutUrl, { method: "POST" }))
+        );
+
+        delayedMatch.releaseMatch();
+        await assert.rejects(
+          async () => {
+            await getPromise;
+          },
+          { message: "offline" },
+          "An offline cache read that finishes after logout must not return the previous session"
+        );
+
+        delayedMatch.stopDelaying();
+        await flushAsyncWork();
+        assert.strictEqual(
+          await readCachedText(cacheName, whoamiUrl),
+          null,
+          "The previous-session cache must stay cleared after the pending read"
+        );
+      } finally {
+        delayedMatch.releaseMatch();
+        delayedMatch.restore();
+      }
+    });
+  }
+
+  test("cache-first: cache read pending while logout is in flight does not return the previous session", async () => {
+    const cacheName = "test-race-pending-read-during-clear";
+    const whoamiUrl = "https://example.com/api/auth/whoami";
+    const logoutUrl = "https://example.com/api/auth/logout";
+    const logoutGate = createGate();
+    const logoutFetchStarted = createGate();
+    let currentUser = "old-user";
+    let whoamiCalls = 0;
+    const delayedMatch = delayCacheMatch(cacheName);
+
+    try {
+      const customFetch = async (request) => {
+        if (request.url === logoutUrl) {
+          logoutFetchStarted.resolve();
+          await logoutGate.promise;
+          currentUser = "new-user";
+          return new Response("logged-out", { status: 200 });
+        }
+        if (request.url === whoamiUrl) {
+          whoamiCalls++;
+          return new Response(currentUser, { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      };
+
+      const handleRequest = createHandler(
+        cacheName,
+        "cache-first",
+        customFetch
+      );
+
+      const seeded = await handleRequest(
+        createFetchEvent(new Request(whoamiUrl))
+      );
+      assert(seeded, "Seed GET should return a response");
+      assert.strictEqual(await seeded.text(), "old-user");
+      assert.strictEqual(whoamiCalls, 1);
+
+      delayedMatch.startDelaying();
+      const getPromise = handleRequest(
+        createFetchEvent(new Request(whoamiUrl))
+      );
+      await delayedMatch.matchStarted.promise;
+
+      const logoutPromise = handleRequest(
+        createFetchEvent(new Request(logoutUrl, { method: "POST" }))
+      );
+      await logoutFetchStarted.promise;
+
+      delayedMatch.releaseMatch();
+      const getResult = await getPromise;
+      assert(getResult, "GET during logout should return a response");
+      assert.strictEqual(
+        whoamiCalls,
+        2,
+        "A cache read that finishes during logout must fall through to the network"
+      );
+      assert.strictEqual(await getResult.text(), "old-user");
+
+      logoutGate.resolve();
+      const logoutResult = await logoutPromise;
+      assert(logoutResult, "Logout should return a response");
+      assert.strictEqual(await logoutResult.text(), "logged-out");
+
+      delayedMatch.stopDelaying();
+      await flushAsyncWork();
+      assert.strictEqual(
+        await readCachedText(cacheName, whoamiUrl),
+        null,
+        "A GET whose cache read finished during logout must not remain cached"
+      );
+
+      const nextGet = await handleRequest(
+        createFetchEvent(new Request(whoamiUrl))
+      );
+      assert(nextGet, "GET after logout should return a response");
+      assert.strictEqual(await nextGet.text(), "new-user");
+    } finally {
+      delayedMatch.releaseMatch();
+      delayedMatch.restore();
     }
   });
 });
