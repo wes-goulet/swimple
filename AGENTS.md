@@ -104,3 +104,12 @@ This document outlines the technical decisions and constraints for the swimple l
 
 - Modern browsers with ES module service worker support
 - All modern browsers as of January 2026 support module service workers
+
+## Commits, pull requests, and releases
+
+- **Conventional Commits** - PR titles must follow Conventional Commits. This repo squash-merges, so the PR title becomes the commit on `main` that release-please reads.
+- **Title format** - `type: subject` or `type(scope): subject`. Common types: `feat`, `fix`, `docs`, `chore`, `ci`, `refactor`, `test`, `perf`.
+- **Version bumps** - `fix:` is a patch, `feat:` is a minor, and a breaking change is a major.
+- **Breaking changes** - put a bang after the type or scope so the major bump is obvious, for example `feat!: drop callback API` or `fix(cache)!: change default TTL units`.
+- **release-please** - after conventional commits land on `main`, release-please opens or updates a Release PR. Merging that PR tags the release and publishes to npm. Do not bump `package.json` by hand for a normal release.
+- **npm trusted publishing** - the Release workflow publishes with GitHub Actions OIDC. Do not add an `NPM_TOKEN` secret. The npm trusted publisher must allow `npm publish` for workflow file `release.yml`.
