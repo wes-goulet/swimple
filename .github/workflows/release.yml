@@ -7,6 +7,7 @@ on:
 concurrency:
   group: release
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: write
@@ -80,10 +81,10 @@ jobs:
     if: needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
+      - name: Check out release commit
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.release-please.outputs.sha }}
           fetch-depth: 0
 
       - name: Set up Node.js
@@ -96,28 +97,22 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Sync pinned swimple versions
+      - name: Verify release tree
         env:
-          VERSION: ${{ needs.release-please.outputs.version }}
-        run: node scripts/bump-version.mjs --set "$VERSION"
-
-      - name: Commit pin updates if the release PR missed them
-        env:
-          TAG: ${{ needs.release-please.outputs.tag_name }}
           VERSION: ${{ needs.release-please.outputs.version }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          if git diff --quiet; then
-            echo "Pinned versions already match the release"
-            exit 0
+          PACKAGE_VERSION="$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")"
+          if [ "$PACKAGE_VERSION" != "$VERSION" ]; then
+            echo "package.json version $PACKAGE_VERSION does not match release $VERSION" >&2
+            exit 1
           fi
-          git add -u
-          git commit -m "chore: update pinned swimple versions"
-          git push origin "HEAD:main"
-          git tag -fa "$TAG" -m "Release $VERSION"
-          git push origin "refs/tags/$TAG" --force
+          node scripts/bump-version.mjs --set "$VERSION"
+          if ! git diff --quiet; then
+            echo "Pinned swimple@ versions were not updated on the Release PR" >&2
+            git diff --stat >&2
+            exit 1
+          fi
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium

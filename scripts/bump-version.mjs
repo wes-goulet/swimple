@@ -53,7 +53,7 @@ function bumpVersion(version, type) {
 }
 
 function parseSemver(version) {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) {
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
     throw new Error(`Invalid semver version: ${version}`);
   }
   return version;
