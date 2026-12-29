@@ -1,0 +1,12 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "node",
+  "include-component-in-tag": false,
+  "include-v-in-tag": true,
+  "bootstrap-sha": "6e289a8bd9844ab75a4018f852c347b63e2a3f8c",
+  "packages": {
+    ".": {
+      "package-name": "swimple"
+    }
+  }
+}

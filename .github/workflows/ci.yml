@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, edited, synchronize, reopened]
 
 permissions:
   contents: read
@@ -13,6 +14,20 @@ jobs:
     name: Test and format
     runs-on: ubuntu-latest
     steps:
+      - name: Check conventional PR title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TITLE" =~ ^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9._/-]+\))?\!?:[[:space:]].+ ]]; then
+            echo "PR title must follow Conventional Commits."
+            echo "Examples: fix: handle empty cache, feat: add cache stats, feat!: drop legacy headers"
+            echo "Breaking changes must include ! after the type or scope."
+            echo "Got: $TITLE"
+            exit 1
+          fi
+
       - name: Check out repository
         uses: actions/checkout@v4
 

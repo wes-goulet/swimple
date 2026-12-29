@@ -927,6 +927,37 @@ MIT
 
 Contributions are welcome! Please open an issue or PR on GitHub.
 
+Use [Conventional Commits](https://www.conventionalcommits.org/) for **PR titles**. This repo squash-merges, so the PR title is the commit message that lands on `main` and tells release-please how to bump the version:
+
+- `fix: …` → patch (`1.1.0` → `1.1.1`)
+- `feat: …` → minor (`1.1.0` → `1.2.0`)
+- `feat!: …` or `fix!: …` → major (`1.1.0` → `2.0.0`)
+
+Breaking changes must include the bang (`!`) after the type or scope, for example `feat!: drop the callback API`. Other types such as `docs:`, `chore:`, and `ci:` do not bump the version by themselves.
+
+## Releasing
+
+Releases are automated with [release-please](https://github.com/googleapis/release-please). You do not pick patch, minor, or major by hand.
+
+1. Merge work to `main` with conventional PR titles.
+2. release-please opens or updates a Release PR that bumps `package.json` / `package-lock.json` and writes `CHANGELOG.md`. The Release workflow also runs `scripts/bump-version.mjs` on that PR so pinned `swimple@…` strings in the docs and example stay in sync.
+3. When you want to ship, merge the Release PR.
+
+Merging the Release PR creates the GitHub tag and Release, runs tests, and publishes to npm with [trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC). No npm token is stored in GitHub.
+
+### npm trusted publishing
+
+On [npmjs.com](https://www.npmjs.com/package/swimple), open the package **Settings → Trusted Publisher** and add a GitHub Actions publisher:
+
+- **Organization or user:** `wes-goulet`
+- **Repository:** `swimple`
+- **Workflow filename:** `release.yml`
+- **Allowed actions:** enable **Allow npm publish**. New trusted publishers default to `npm stage publish` only, and this workflow publishes directly.
+
+The first successful publish must happen within 2 days of creating the trusted publisher, or the configuration expires. Publish runs only after release-please creates a release on `main`, not on pull requests from forks.
+
+Also enable **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests** so release-please can open the Release PR.
+
 ## Links
 
 - [GitHub Repository](https://github.com/wes-goulet/swimple)
