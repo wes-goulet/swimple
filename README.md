@@ -927,29 +927,31 @@ MIT
 
 Contributions are welcome! Please open an issue or PR on GitHub.
 
+Use [Conventional Commits](https://www.conventionalcommits.org/) for **PR titles**. This repo squash-merges, so the PR title is the commit message that lands on `main` and tells release-please how to bump the version:
+
+- `fix: …` → patch (`1.1.0` → `1.1.1`)
+- `feat: …` → minor (`1.1.0` → `1.2.0`)
+- `feat!: …` or `fix!: …` → major (`1.1.0` → `2.0.0`)
+
+Breaking changes must include the bang (`!`) after the type or scope, for example `feat!: drop the callback API`. Other types such as `docs:`, `chore:`, and `ci:` do not bump the version by themselves.
+
 ## Releasing
 
-Releases are automated in GitHub Actions after you cut a **GitHub Release** (or run the Release workflow by hand). The workflow runs `scripts/bump-version.mjs` to update `package.json`, `package-lock.json`, and pinned `swimple@…` strings in the docs and example, runs tests, commits those changes to `main`, then publishes to npm with provenance.
+Releases are automated with [release-please](https://github.com/googleapis/release-please). You do not pick patch, minor, or major by hand.
 
-### GitHub Release (recommended)
+1. Merge work to `main` with conventional PR titles.
+2. release-please opens or updates a Release PR that bumps `package.json` / `package-lock.json` and writes `CHANGELOG.md`. The Release workflow also runs `scripts/bump-version.mjs` on that PR so pinned `swimple@…` strings in the docs and example stay in sync.
+3. When you want to ship, merge the Release PR.
 
-1. In GitHub, open **Releases** → **Draft a new release**.
-2. Create a new tag on `main` named `vX.Y.Z` (for example `v1.2.0`). That tag name is the version that will be published.
-3. Publish the release.
-
-The [Release workflow](.github/workflows/release.yml) runs on `release: published`, syncs the repo to that version, moves the tag to the version-bump commit, and runs `npm publish`.
-
-### Actions → Release workflow
-
-Alternatively, run **Actions** → **Release** → **Run workflow** and choose `patch`, `minor`, or `major`. That bumps from the current version, commits to `main`, creates the tag and GitHub Release, and publishes to npm.
+Merging the Release PR creates the GitHub tag and Release, runs tests, and publishes to npm with provenance.
 
 ### npm credentials
 
-Add an repository secret named `NPM_TOKEN` with an npm granular access token limited to publish for `swimple`. The workflow only runs on `release: published` and `workflow_dispatch`, not on pull requests from forks, so the token is not exposed to fork CI.
+Add a repository secret named `NPM_TOKEN` with an npm granular access token limited to publish for `swimple`. Publish runs only after release-please creates a release on `main`, not on pull requests from forks, so the token is not exposed to fork CI.
 
 You can use [npm trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC from GitHub Actions) instead of a long-lived token; configure trusted publishing on npm and adjust the Release workflow accordingly.
 
-Locally, you can still run `node scripts/bump-version.mjs` interactively or pass `patch` / `minor` / `major`, or `--set 1.2.0` for an explicit version.
+Also enable **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests** so release-please can open the Release PR.
 
 ## Links
 
